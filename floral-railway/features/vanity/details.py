@@ -20,7 +20,19 @@ NITRO_DISPLAY = (
     ("Platinum", 19), ("Diamond", 20), ("Emerald", 21), ("Ruby", 22), ("Opal", 23),
 )
 
+MINECRAFT_CAPES = (
+    ("2016", 39), ("2015", 38), ("2013", 37), ("2012", 36), ("2011", 48),
+    ("Realms", 41), ("Crafter", 43), ("Mojang — Special", 32),
+    ("Mojang Studio — Special", 42), ("Mojang Classic — Special", 40),
+    ("Mojira — Special", 35), ("Cobalt — Special", 34),
+    ("Scrolls — Special", 45), ("Translator — Special", 33),
+)
+
 QUESTIONS = {
+    "snapchat_oge": ("OGE included", "Does {username} come with OGE?", ("Yes, OGE included", "No OGE")),
+    "roblox_unverified": ("Email unverified", "Is the Roblox account unverified?\n\nThis refers to the email on the account, not the Roblox verified badge.", ("Yes", "No")),
+    "roblox_ogb": ("OGB", "Does {username} come with OGB (original billing)?", ("Yes", "No")),
+    "roblox_oge": ("OGE", "What OGE is on {username}?", ("Gmail", "Outlook")),
     "oge": ("Original email", "Does the account still have its original email?", ("Yes", "No")),
     "email": ("Email provider", "Which email provider is it on?", ("Gmail", "Outlook", "Hotmail", "Yahoo", "iCloud", "ProtonMail", "Other")),
     "domain": ("Email domain", "Enter the provider or domain only.", ()),
@@ -65,6 +77,13 @@ def questions(category, values):
                if category == "discord_username" else ["badges"]),
             "proof", "standing",
         ]
+    if category == "snapchat_username":
+        return ["snapchat_oge"]
+    if category == "minecraft_username":
+        return ["minecraft_capes"]
+    if category == "roblox_username":
+        branch = {"Yes": "roblox_ogb", "No": "roblox_oge"}.get(values.get("roblox_unverified"))
+        return ["roblox_unverified", branch] if branch else ["roblox_unverified"]
     if category == "tiktok_username":
         return ["access", "tiktok_type"]
     return []
@@ -95,6 +114,8 @@ def screen(key, category, values):
 def describe(values):
     lines = [f"{label}: {values[key]}" for key, (label, _, _) in QUESTIONS.items()
              if key in values and key != "rare"]
+    if "minecraft_capes" in values:
+        lines.append("Capes: " + (", ".join(values["minecraft_capes"]) or "None"))
     if values.get("badges"):
         lines.append("Badges: " + ", ".join(values["badges"]))
     return "\n".join(lines)

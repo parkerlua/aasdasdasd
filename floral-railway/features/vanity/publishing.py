@@ -152,6 +152,9 @@ def listing_draft(category, item, price, offer, notes, stickers):
         "telegram_username": ("TELEGRAM USERNAME", -3, "✈️"),
         "telegram_gift": ("TELEGRAM GIFT", -3, "🎁"),
         "tiktok_username": ("TIKTOK USERNAME", None, "🎵"),
+        "roblox_username": ("ROBLOX USERNAME", None, "🎮"),
+        "minecraft_username": ("MINECRAFT USERNAME", 50, "🎮"),
+        "snapchat_username": ("SNAPCHAT USERNAME", 54, "👻"),
     }
     title, position, fallback = titles[category]
     icon = emoji_markup(stickers, position, fallback) if position else fallback
@@ -160,13 +163,24 @@ def listing_draft(category, item, price, offer, notes, stickers):
     parts = [f"{icon} <b>NEW {title}</b>"]
     if category != "discord_badges":
         first = lines[0]
-        if category in ("discord_username", "telegram_username", "tiktok_username"):
+        if category in ("discord_username", "telegram_username", "tiktok_username", "roblox_username", "minecraft_username", "snapchat_username"):
             names = first.split(", ") if category == "telegram_username" else [first]
             first = ", ".join(f'<a href="https://t.me/floral">{html.escape("@" + name.lstrip("@"))}</a>' for name in names)
         else:
             first = html.escape(first)
         parts[0] += f"\n{first}"
     bullets = []
+    if category == "snapchat_username" and fields.get("OGE included"):
+        bullets.append("OGE Included" if fields["OGE included"] == "Yes, OGE included" else "No OGE")
+    if category == "minecraft_username" and fields.get("Capes"):
+        bullets.append(f"Capes: {fields['Capes']}")
+    if category == "roblox_username":
+        if fields.get("Email unverified") == "Yes":
+            bullets.append("Email Unverified")
+        if fields.get("OGB"):
+            bullets.append(f"OGB: {fields['OGB']}")
+        if fields.get("OGE"):
+            bullets.append(f"OGE ({fields['OGE']})")
     if category == "discord_badges" and fields.get("Badges"):
         bullets.append(compact_badges(fields["Badges"]))
     if fields.get("Original email") == "Yes":

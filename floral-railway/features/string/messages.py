@@ -45,6 +45,9 @@ EVALUATE_CATEGORIES = {
     "telegram_username": "Telegram Usernames",
     "telegram_gift": "Telegram Gifts",
     "tiktok_username": "TikTok Usernames",
+    "roblox_username": "Roblox",
+    "minecraft_username": "Minecraft",
+    "snapchat_username": "Snapchat",
 }
 
 

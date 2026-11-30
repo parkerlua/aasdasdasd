@@ -17,7 +17,27 @@ EMAIL_BUTTONS = ((0, 4), (1, 3), (6, None))
 BADGE_CATEGORY_EMOJIS = {"Rare": 10, "Nitro": 16, "Boosts": 24, "Other": 15}
 
 VANITY_PROMPT = "What is the vanity you are selling?\n\nExample: discord.gg/vanity"
+ROBLOX_PROMPT = (
+    "Send the Roblox username you want to sell.\n\n"
+    "Roblox\n3–20 letters or numbers, at most one underscore in the middle.\n"
+    "You may send @example or example."
+)
+MINECRAFT_PROMPT = (
+    "Send the Minecraft username you want to sell.\n\n"
+    "Minecraft\n3–16 characters: letters, numbers and underscores.\n"
+    "You may send @example or example."
+)
+MINECRAFT_INVALID = ("That doesn't look like a valid Minecraft username.\n"
+                     "3–16 characters: letters, numbers and underscores.")
+SNAPCHAT_PROMPT = (
+    "Send the Snapchat username you want to sell.\n\n"
+    "Snapchat\n3–15 characters: letters, numbers, dots, underscores and hyphens, "
+    "starting with a letter.\nYou may send @example or example."
+)
 ITEM_FIELDS = {
+    "snapchat_username": ("Snapchat username", SNAPCHAT_PROMPT),
+    "minecraft_username": ("Minecraft username", MINECRAFT_PROMPT),
+    "roblox_username": ("Roblox username", ROBLOX_PROMPT),
     "discord_vanity": ("Vanity", VANITY_PROMPT),
     "discord_username": ("Discord username", "What is the Discord user ID of the account you are selling?"),
     "discord_badges": ("Discord username", "What is the Discord user ID of the badged account you are selling?"),
@@ -28,6 +48,7 @@ ITEM_FIELDS = {
 GENERAL_BIN_PROMPT = "Enter a buy-it-now price, or choose Taking Offers."
 BIN_PROMPT = f"Choose a BIN option.\n\nEnter a buy-it-now price like 2000, $2000, or 2k. Minimum BIN: ${MIN_BIN_CENTS // 100:,}."
 OFFER_PROMPT = "What is the current offer?\n\nEnter an amount or choose No Current Offer."
+SNAPCHAT_OFFER_PROMPT = "Send the current offer (C/O) for the username as a number. It will be treated as USD."
 NOTES_PROMPT = "Add any notes about the vanity, or choose Skip Notes."
 STEPS = {"vanity": 1, "bin": 2, "offer": 3, "notes": 4, "review": 5}
 CANCEL = ("Cancel", "vanity_cancel")
@@ -79,7 +100,7 @@ def draft_for(db, user_id):
     ).fetchone()
 
 
-def rich_content(text, *buttons, stage=None, pair_first_buttons=False, badge_icons=None):
+def rich_content(text, *buttons, stage=None, pair_first_buttons=False, badge_icons=None, bold_words=()):
     paragraphs = "".join(
         f"<p>{html.escape(paragraph).replace(chr(10), '<br>')}</p>"
         for paragraph in text.split("\n\n")
@@ -89,6 +110,9 @@ def rich_content(text, *buttons, stage=None, pair_first_buttons=False, badge_ico
         lambda match: f'{match[1]}<a href="{match[2]}">View image</a>',
         paragraphs,
     )
+    if bold_words:
+        pattern = r"(?<![\w@])(?:" + "|".join(re.escape(html.escape(word)) for word in bold_words) + r")(?!\w)"
+        paragraphs = re.sub(pattern, lambda match: f"<b>{match[0]}</b>", paragraphs)
     rows = []
     if stage is not None:
         number, total = stage
@@ -130,10 +154,10 @@ def rich_content(text, *buttons, stage=None, pair_first_buttons=False, badge_ico
     return {"html": paragraphs + "".join(rows), "skip_entity_detection": True}
 
 
-def edit_step(api, user_id, message_id, text, *buttons, stage=None, pair_first_buttons=False):
+def edit_step(api, user_id, message_id, text, *buttons, stage=None, pair_first_buttons=False, bold_words=()):
     api(
         "editMessageText", chat_id=user_id, message_id=message_id,
-        rich_message=rich_content(text, *buttons, stage=stage, pair_first_buttons=pair_first_buttons),
+        rich_message=rich_content(text, *buttons, stage=stage, pair_first_buttons=pair_first_buttons, bold_words=bold_words),
         reply_markup={"inline_keyboard": []},
     )
 
@@ -165,6 +189,13 @@ def progress(draft, values):
     stage, _, _, offer, _, _, category = draft
     if category == "discord_vanity":
         path = list(STEPS)
+    elif category in ("snapchat_username", "minecraft_username"):
+        question, = details.questions(category, values)
+        path = ["vanity", f"detail:{question}", "offer", "bin", "review"]
+    elif category == "roblox_username":
+        branch = "roblox_oge" if values.get("roblox_unverified") == "No" else "roblox_ogb"
+        path = ["vanity", "detail:roblox_unverified", f"detail:{branch}",
+                "offer", "bin", "review"]
     else:
         questions = details.questions(category, values)
         path = ["vanity"] if category not in discord_profile.CATEGORIES else []
@@ -173,7 +204,7 @@ def progress(draft, values):
         if offer and offer != "None":
             path.append("detail:offer_proof")
         path += ["bin", "detail:tiktok_proof" if category == "tiktok_username" else "notes", "review"]
-    total = len(path) if category == "discord_vanity" else None
+    total = len(path) if category in ("discord_vanity", "roblox_username", "minecraft_username", "snapchat_username") else None
     return (path.index(stage) + 1, total) if stage in path else None
 
 
@@ -266,6 +297,24 @@ def edit_with_icon_buttons(api, user_id, message_id, content, rows):
             rich_message=content([]) if callable(content) else content, reply_markup=keyboard(False))
 
 
+def show_minecraft_capes(api, user_id, message_id, chosen, position):
+    prompt = ("Which capes does the Minecraft account have?\n\n"
+              "Select every cape that applies, including special capes, then press Done. "
+              "You may skip if it has none.")
+    choices = [
+        (f"✓ {label}" if label in chosen else label,
+         f"{details.BUTTON}minecraft_capes:{index}", emoji_index,
+         "success" if label in chosen else None)
+        for index, (label, emoji_index) in enumerate(details.MINECRAFT_CAPES)
+    ]
+    rows = [choices[index:index + 2] for index in range(0, len(choices), 2)]
+    rows.append([
+        ("Done", f"{details.BUTTON}minecraft_capes:done", None, None),
+        ("Skip", f"{details.BUTTON}minecraft_capes:skip", None, None),
+    ])
+    edit_with_icon_buttons(api, user_id, message_id, rich_content(prompt, CANCEL, stage=position), rows)
+
+
 def save_detail(db, api, user_id, message_id, category, key, value):
     values = details.load(db, user_id)
     values[key] = value
@@ -287,6 +336,21 @@ def handle_detail_button(db, api, user_id, message_id, stage, category, action):
     key = stage.removeprefix("detail:")
     values = details.load(db, user_id)
     parts = action.removeprefix(details.BUTTON).split(":")
+    if key == "minecraft_capes":
+        if len(parts) != 2 or parts[0] != key:
+            return
+        choice = parts[1]
+        chosen = values.get(key, [])
+        if choice in ("done", "skip"):
+            save_detail(db, api, user_id, message_id, category, key, chosen if choice == "done" else [])
+        elif choice.isascii() and choice.isdigit() and int(choice) < len(details.MINECRAFT_CAPES):
+            label = details.MINECRAFT_CAPES[int(choice)][0]
+            chosen = [cape for cape in chosen if cape != label] if label in chosen else [*chosen, label]
+            values[key] = chosen
+            with db:
+                db.execute("UPDATE vanity_drafts SET details = ? WHERE user_id = ?", (json.dumps(values), user_id))
+            show_stage(db, api, user_id, message_id, stage)
+        return
     groups = ("Rare",) if category == "discord_username" else tuple(details.BADGES)
     if key == "badges":
         chosen = values.setdefault("badges", [])
@@ -365,6 +429,8 @@ def accept_answer(db, api, user_id, message_id, stage, value):
             next_stage = f"detail:{questions[0]}"
         elif category != "discord_vanity":
             next_stage = "offer"
+    elif category in ("roblox_username", "minecraft_username", "snapchat_username") and stage in ("offer", "bin"):
+        next_stage = "bin" if stage == "offer" else "review"
     elif stage == "offer" and category != "discord_vanity":
         next_stage = "bin" if value == "None" else "detail:offer_proof"
     elif stage == "bin" and category != "discord_vanity":
@@ -385,19 +451,29 @@ def show_stage(db, api, user_id, message_id, next_stage):
     values = details.load(db, user_id)
     position = progress(draft, values)
     if next_stage == "vanity":
-        edit_step(api, user_id, message_id, ITEM_FIELDS[category][1], CANCEL, stage=position)
+        edit_step(api, user_id, message_id, ITEM_FIELDS[category][1], CANCEL, stage=position,
+                  bold_words={"roblox_username": ("Roblox",), "minecraft_username": ("Minecraft",),
+                              "snapchat_username": ("Snapchat",)}.get(category, ()))
     elif next_stage == "detail:proof":
         ready = values.get("_card") or send_profile_preview(db, api, user_id, vanity, category)
         prompt = details.PHOTOS["proof"]
         if not ready:
             prompt += "\n\nThe generated profile example is unavailable. You can still upload your screenshot."
         edit_step(api, user_id, message_id, prompt, CANCEL, stage=position)
+    elif next_stage == "detail:minecraft_capes":
+        show_minecraft_capes(api, user_id, message_id, values.get("minecraft_capes", []), position)
+    elif next_stage.startswith("detail:roblox_") or next_stage == "detail:snapchat_oge":
+        key = next_stage.removeprefix("detail:")
+        prompt, buttons = details.screen(key, category, values)
+        edit_step(api, user_id, message_id, prompt.format(username=vanity), *buttons, CANCEL,
+                  stage=position, pair_first_buttons=True, bold_words=(vanity, "OGB", "OGE"))
     elif next_stage.startswith("detail:"):
         show_detail(api, user_id, message_id, next_stage.removeprefix("detail:"), category, values, position)
     elif next_stage == "bin":
         edit_step(api, user_id, message_id, BIN_PROMPT if category == "discord_vanity" else GENERAL_BIN_PROMPT, ("Taking Offers", "vanity_taking_offers"), CANCEL, stage=position)
     elif next_stage == "offer":
-        edit_step(api, user_id, message_id, OFFER_PROMPT, ("No Current Offer", "vanity_no_offer"), CANCEL, stage=position)
+        prompt = SNAPCHAT_OFFER_PROMPT if category == "snapchat_username" else OFFER_PROMPT
+        edit_step(api, user_id, message_id, prompt, ("No Current Offer", "vanity_no_offer"), CANCEL, stage=position)
     elif next_stage == "notes":
         edit_step(api, user_id, message_id, notes_prompt(category), ("Skip Notes", "vanity_skip_notes"), CANCEL, stage=position)
     else:
@@ -431,6 +507,14 @@ def normalize_item(category, text):
             return ", ".join(f"@{name}" for name in names)
         return None
     username = text.removeprefix("@")
+    if category == "snapchat_username":
+        return f"@{username}" if re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]{2,14}", username) else None
+    if category == "minecraft_username":
+        return f"@{username}" if re.fullmatch(r"[A-Za-z0-9_]{3,16}", username) else None
+    if category == "roblox_username":
+        if 3 <= len(username) <= 20 and re.fullmatch(r"[A-Za-z0-9]+(?:_[A-Za-z0-9]+)?", username):
+            return f"@{username}"
+        return None
     if re.fullmatch(r"[A-Za-z0-9_.]{1,32}", username):
         return f"@{username}"
     return None
@@ -454,7 +538,12 @@ def handle_text(db, api, user_id, text):
             edit_step(api, user_id, message_id, f"{error}\n\n{ITEM_FIELDS[category][1]}", CANCEL, stage=position)
             return
         if value is None:
-            edit_step(api, user_id, message_id, "Enter a valid listing item.\n\n" + ITEM_FIELDS[category][1], CANCEL, stage=position)
+            if category == "minecraft_username":
+                edit_step(api, user_id, message_id, MINECRAFT_INVALID, CANCEL, stage=position)
+                return
+            edit_step(api, user_id, message_id, "Enter a valid listing item.\n\n" + ITEM_FIELDS[category][1],
+                      CANCEL, stage=position, bold_words={"roblox_username": ("Roblox",),
+                                  "snapchat_username": ("Snapchat",)}.get(category, ()))
             return
     elif stage == "notes":
         if len(text) > 1000:
@@ -466,7 +555,7 @@ def handle_text(db, api, user_id, text):
         cents = amount(text)
         minimum = (MIN_BIN_CENTS if category == "discord_vanity" else 1) if stage == "bin" else 0
         if cents is None or cents < minimum:
-            prompt = OFFER_PROMPT
+            prompt = SNAPCHAT_OFFER_PROMPT if category == "snapchat_username" else OFFER_PROMPT
             if stage == "bin":
                 prompt = BIN_PROMPT if category == "discord_vanity" else GENERAL_BIN_PROMPT
             option = ("Taking Offers", "vanity_taking_offers") if stage == "bin" else ("No Current Offer", "vanity_no_offer")
